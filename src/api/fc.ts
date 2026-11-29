@@ -44,7 +44,12 @@ export const fc = {
   },
 
   setLocation: async (nameOrNum: string, systemName: string): Promise<KnownFC> => {
-    return await callAPI<KnownFC>(`/api/fc/${encodeURIComponent(nameOrNum)}/location/${encodeURIComponent(systemName)}`, 'POST');
+    const id = encodeURIComponent(nameOrNum);
+    const system = encodeURIComponent(systemName);
+    return await callAPI<KnownFC>(
+      `/api/fc/${id}/location/${system}?marketIdOrName=${id}`,
+      'POST'
+    );
   },
 
   refreshFC: async (nameOrNum: string): Promise<KnownFC> => {
