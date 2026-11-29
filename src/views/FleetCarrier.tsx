@@ -67,6 +67,8 @@ interface FleetCarrierState {
   editCargo: Cargo;
   editDisplayName?: string;
   editSystemName?: string;
+  /** Text in the system box. Undefined until the user edits it. */
+  systemDraft?: string;
   cmdrLinked: boolean;
 }
 
@@ -130,7 +132,7 @@ export class FleetCarrier extends Component<FleetCarrierProps, FleetCarrierState
             onClick={() => {
               this.setState({ refreshing: true });
               api.fc.refreshFC(this.props.marketId)
-                .then(updatedFC => this.setState({ refreshing: false, fc: updatedFC, editCargo: updatedFC.cargo, editSystemName: updatedFC.systemName }))
+                .then(updatedFC => this.setState({ refreshing: false, fc: updatedFC, editCargo: updatedFC.cargo, editSystemName: updatedFC.systemName, systemDraft: undefined }))
                 .catch(err => {
                   console.error(err.message);
                   if (err.statusCode === 429) {
@@ -246,7 +248,15 @@ export class FleetCarrier extends Component<FleetCarrierProps, FleetCarrierState
 
     return <>
       {this.renderFields()}
-      {fc && <div style={{ marginBottom: 4, paddingLeft: 3 }} ><FindSystemName text={editSystemName} onMatch={systemName => this.setState({ editSystemName: systemName })} /></div>}
+      {fc && <div style={{ marginBottom: 4, paddingLeft: 3 }} ><FindSystemName
+        text={editSystemName}
+        commitExact
+        onInput={systemDraft => this.setState({ systemDraft })}
+        onMatch={systemName => {
+          if (!systemName) { return; }
+          this.setState({ editSystemName: systemName, systemDraft: systemName, errorMsg: undefined });
+        }}
+      /></div>}
 
       {loading && <Spinner size={SpinnerSize.large} labelPosition='right' label={'Loading  ...'} />}
       {!!fc && <EditCargo
@@ -379,7 +389,7 @@ export class FleetCarrier extends Component<FleetCarrierProps, FleetCarrierState
     }
   }
 
-  onUpdateLocation = async (systemName: string) => {
+  onUpdateLocation = async (systemName: string): Promise<boolean> => {
     this.setState({ saving: true });
 
     try {
@@ -390,15 +400,26 @@ export class FleetCarrier extends Component<FleetCarrierProps, FleetCarrierState
         editCargo: fcUpdated.cargo,
         editDisplayName: fcUpdated.displayName,
         editSystemName: fcUpdated.systemName,
+        systemDraft: undefined,
       });
+      return true;
     } catch (err: any) {
       this.setState({ saving: false, errorMsg: err.message });
+      return false;
     }
   }
 
   onUpdateCargo = async () => {
-    const { fc, editDisplayName, editSystemName } = this.state;
+    const { fc, editDisplayName, editSystemName, systemDraft } = this.state;
     if (!fc) { return; }
+
+    // Same rule as FindSystemName: only an exact known system may be saved.
+    const typed = (systemDraft ?? editSystemName ?? '').trim();
+    const confirmed = (editSystemName ?? '').trim();
+    if (typed !== confirmed) {
+      this.setState({ errorMsg: 'Unknown system' });
+      return;
+    }
 
     // also save the display name if it has changed
     if (fc.displayName !== editDisplayName) {
@@ -406,7 +427,8 @@ export class FleetCarrier extends Component<FleetCarrierProps, FleetCarrierState
     }
     // also save the location if it has changed
     if (editSystemName && fc.systemName !== editSystemName) {
-      await this.onUpdateLocation(editSystemName);
+      const saved = await this.onUpdateLocation(editSystemName);
+      if (!saved) { return; }
     }
 
     this.setState({ saving: true });

@@ -5,6 +5,10 @@ import { appTheme } from '../theme';
 
 interface FindSystemNameProps {
   onMatch: (systemName: string | undefined) => void;
+  /** Current box text, including text that is not a known system. */
+  onInput?: (text: string) => void;
+  /** When set, an exact hit commits that system name. A prefix does not. */
+  commitExact?: boolean;
   text?: string;
   errorMsg?: string;
   match?: boolean;
@@ -21,6 +25,7 @@ interface FindSystemNameState {
 export class FindSystemName extends Component<FindSystemNameProps, FindSystemNameState> {
   private comboFind = createRef<IComboBox>();
   private comboFindPendingTypeCount = 0;
+  private typedGeneration = 0;
 
   constructor(props: FindSystemNameProps) {
     super(props);
@@ -82,31 +87,52 @@ export class FindSystemName extends Component<FindSystemNameProps, FindSystemNam
             const systemName = o?.key.toString();
             if (!!systemName) {
               this.setState({
-                errorMsg: undefined
+                errorMsg: undefined,
+                searchText: systemName,
               });
+              this.props.onInput?.(systemName);
               this.props.onMatch(systemName);
             } else {
+              const typed = (v ?? this.state.searchText ?? '').trim();
               this.setState({
                 errorMsg: 'No matches found'
               });
+              this.props.onInput?.(typed);
             }
           }}
           onKeyUp={(ev) => {
-            if (ev.key === 'Enter' && this.state.matches?.length === 1) { this.props.onMatch(this.state.matches[0].text); }
-            if (ev.key === 'Escape') { this.setState({ searchText: '' }); }
+            if (ev.key === 'Enter' && this.state.matches?.length === 1) {
+              const systemName = this.state.matches[0].text;
+              const typed = this.state.searchText?.trim();
+              // A fleet-carrier save can only keep a name that was typed in full.
+              if (!this.props.commitExact || systemName === typed) {
+                this.setState({ errorMsg: undefined, searchText: systemName });
+                this.props.onInput?.(systemName);
+                this.props.onMatch(systemName);
+              }
+            }
+            if (ev.key === 'Escape') {
+              this.setState({ searchText: '' });
+              this.props.onInput?.('');
+            }
           }}
         />
 
         <IconButton
           iconProps={{ iconName: 'Search' }}
           disabled={searching}
-          onClick={() => this.onFind(this.state.searchText)} />
+          onClick={() => {
+            const generation = ++this.typedGeneration;
+            this.onFind(this.state.searchText, generation);
+          }} />
       </Stack>
     </>;
   }
 
   onType = async (txt: string) => {
     txt = decodeURIComponent(txt).trim();
+    const generation = ++this.typedGeneration;
+    this.props.onInput?.(txt);
     this.setState({
       errorMsg: undefined,
       searchText: txt,
@@ -123,9 +149,11 @@ export class FindSystemName extends Component<FindSystemNameProps, FindSystemNam
     // exit early - still typing
     if (this.comboFindPendingTypeCount > 0) { return; }
 
+    if (generation !== this.typedGeneration) { return; }
+
     if (txt.length > 2) {
       // do the search
-      await this.onFind(txt);
+      await this.onFind(txt, generation);
     } else {
       this.setState({
         errorMsg: undefined,
@@ -139,8 +167,9 @@ export class FindSystemName extends Component<FindSystemNameProps, FindSystemNam
     }
   };
 
-  onFind = async (txt: string | undefined) => {
+  onFind = async (txt: string | undefined, generation?: number) => {
     // console.log(`onFind: ${txt}/ ${this.state.searchText}`);
+    if (generation !== undefined && generation !== this.typedGeneration) { return; }
     txt = txt?.trim();
     if (!txt) {
       this.comboFind.current?.focus(true, true);
@@ -149,6 +178,7 @@ export class FindSystemName extends Component<FindSystemNameProps, FindSystemNam
     if (txt.length < 3) return;
     if (this.state.matches?.some(m => m.text === txt)) {
       // we have an exact match - do not search again?
+      this.props.onInput?.(txt);
       this.props.onMatch(txt);
       return;
     }
@@ -184,14 +214,22 @@ export class FindSystemName extends Component<FindSystemNameProps, FindSystemNam
           return useArdent();
         });
 
+    if (generation !== undefined && generation !== this.typedGeneration) { return; }
+
     const errMsg = matches === undefined
       ? 'Search failed'
       : matches.length === 0 ? 'No matches found' : undefined;
+    const exact = this.props.commitExact ? matches?.find(m => m.text === txt)?.text : undefined;
     this.setState({
-      errorMsg: errMsg,
+      errorMsg: exact ? undefined : errMsg,
       searching: false,
       matches: matches ?? [],
     });
+
+    if (exact) {
+      this.props.onInput?.(exact);
+      this.props.onMatch(exact);
+    }
 
     this.comboFind.current?.focus(true);
   }
